@@ -1,0 +1,8 @@
+# Nginx Edge Optimization Stack
+
+> High-performance Nginx infrastructure featuring HTTP/3 QUIC, Zero-Copy Kernel TLS (kTLS), TCP BBR congestion control, and automated Let's Encrypt SSL certificates.
+
+## Core Services & Endpoints
+- [Home & Real-time Inspector](https://astralpharaoh.servegame.com/): Dashboard inspecting HTTP/3 QUIC, kTLS, and connection metrics.
+- [Health Check API](https://astralpharaoh.servegame.com/frontHealth): Endpoint returning plain-text service health status.
+- [Robots File](https://astralpharaoh.servegame.com/robots.txt): Search engine crawler rules.

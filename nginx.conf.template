@@ -1,0 +1,211 @@
+# DNS Resolver with support for host mode and containerized DNS
+resolver 1.1.1.1 8.8.8.8 127.0.0.11 valid=300s;
+resolver_timeout 5s;
+
+# --------------------------------------------------------
+# SECURITY & FINGERPRINTING
+# --------------------------------------------------------
+# Hide Nginx version in Server header and error pages
+server_tokens off;
+
+# --------------------------------------------------------
+# CONNECTION TIMEOUTS & SOCKET RECLAMATION (High Concurrency)
+# --------------------------------------------------------
+# Reset timed out client connections immediately (sends RST packet, freeing socket RAM)
+reset_timedout_connection on;
+
+# Reclaim memory if client stops sending request body/headers
+client_body_timeout 10s;
+client_header_timeout 10s;
+
+# Close connection if client stops receiving response data
+send_timeout 5s;
+
+# Re-use keepalive sockets efficiently (30s timeout, max 10000 requests per connection)
+keepalive_timeout 30s;
+keepalive_requests 10000;
+
+# --------------------------------------------------------
+# RATE LIMITING & DDOS MITIGATION ZONES
+# --------------------------------------------------------
+# Limit simultaneous connections per single IP
+limit_conn_zone $binary_remote_addr zone=conn_limit_per_ip:10m;
+
+# Limit request rate per IP (20 requests/sec with burst buffer in location blocks)
+limit_req_zone $binary_remote_addr zone=req_limit_per_ip:10m rate=20r/s;
+
+# --------------------------------------------------------
+# DYNAMIC & STATIC GZIP COMPRESSION
+# --------------------------------------------------------
+gzip on;
+gzip_vary on;
+gzip_proxied any;
+gzip_comp_level 5;
+gzip_min_length 1024;
+gzip_types
+    application/atom+xml
+    application/javascript
+    application/json
+    application/ld+json
+    application/manifest+json
+    application/rss+xml
+    application/vnd.geo+json
+    application/vnd.ms-fontobject
+    application/wasm
+    application/x-font-ttf
+    application/x-web-app-manifest+json
+    application/xhtml+xml
+    application/xml
+    font/opentype
+    image/bmp
+    image/svg+xml
+    image/x-icon
+    text/cache-manifest
+    text/css
+    text/plain
+    text/vcard
+    text/vnd.rim.location.xloc
+    text/vtt
+    text/x-component
+    text/x-cross-domain-policy;
+
+# --------------------------------------------------------
+# IN-MEMORY FILE DESCRIPTOR CACHE (Reduces Disk I/O & stat() calls)
+# --------------------------------------------------------
+open_file_cache max=10000 inactive=30s;
+open_file_cache_valid 60s;
+open_file_cache_min_uses 2;
+open_file_cache_errors on;
+
+# ACME client configuration for automated Let's Encrypt SSL certificates
+acme_issuer letsencrypt {
+    uri         https://acme-v02.api.letsencrypt.org/directory;
+    contact     mailto:${LETSENCRYPT_EMAIL};
+    state_path  /var/cache/nginx/acme-letsencrypt;
+    accept_terms_of_service;
+}
+
+acme_shared_zone zone=ngx_acme_shared:1M;
+
+server {
+    listen 80;
+    server_name ${DOMAIN} localhost;
+
+    limit_conn conn_limit_per_ip 50;
+
+    # Health check endpoint - exempted from rate limits for reliable monitoring
+    location /frontHealth {
+        access_log off;
+        return 200 "healthy\n";
+        add_header Content-Type text/plain;
+    }
+
+    # Redirect all HTTP traffic to HTTPS (ACME challenges handled automatically by module)
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    server_name ${DOMAIN};
+
+    # Apply connection limit per IP to entire SSL server
+    limit_conn conn_limit_per_ip 50;
+
+    # --------------------------------------------------------
+    # NETWORK OPTIMIZATIONS: ZERO-COPY + KERNEL TLS (kTLS)
+    # --------------------------------------------------------
+    tcp_nopush on;
+    tcp_nodelay on;
+    # Enables kernel-space TLS encryption via OpenSSL (requires 'tls' kernel module on host)
+    ssl_conf_command Options KTLS;
+
+    # --------------------------------------------------------
+    # FALLBACK TCP LISTENERS (HTTP/1.1 and HTTP/2)
+    # --------------------------------------------------------
+    listen 443 ssl;
+    http2 on;
+
+    # --------------------------------------------------------
+    # HTTP/3 (QUIC) OVER UDP + KERNEL GSO OFFLOADING
+    # --------------------------------------------------------
+    listen 443 quic reuseport;
+    http3 on;
+    quic_gso on;
+    quic_retry on;
+
+    # --------------------------------------------------------
+    # TLS HANDSHAKE & BUFFER OPTIMIZATION (Lower TTFB)
+    # --------------------------------------------------------
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+    ssl_buffer_size 4k;
+
+    # Dynamic SSL Certificates issued via ACME module (Let's Encrypt)
+    acme_certificate letsencrypt;
+
+    ssl_certificate       $acme_certificate;
+    ssl_certificate_key   $acme_certificate_key;
+
+    # Cache parsed certificate in memory across requests
+    ssl_certificate_cache max=2;
+
+    # TLS 1.3 is mandatory for HTTP/3 QUIC (TLS 1.2 retained for HTTP/1.1 & HTTP/2 fallback)
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # --------------------------------------------------------
+    # ALT-SVC & DIAGNOSTIC HEADERS FOR CLIENT-SIDE JS INSPECTION
+    # --------------------------------------------------------
+    add_header Alt-Svc 'h3=":443"; ma=86400' always;
+    add_header QUIC-Status $http3 always;
+    add_header X-Protocol $server_protocol always;
+    add_header X-SSL-Protocol $ssl_protocol always;
+    add_header X-SSL-Cipher $ssl_cipher always;
+    add_header Access-Control-Expose-Headers "Alt-Svc, QUIC-Status, X-Protocol, X-SSL-Protocol, X-SSL-Cipher" always;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # Robots.txt, llms.txt, and sitemap.xml handling
+    location ~* ^/(robots\.txt|llms\.txt|sitemap\.xml)$ {
+        add_header Alt-Svc 'h3=":443"; ma=86400' always;
+        add_header QUIC-Status $http3 always;
+        add_header Cache-Control "public, max-age=86400";
+        access_log off;
+    }
+
+    # Serve application static files
+    location / {
+        # Rate limit request burst protection (20r/s + burst of 40 nodelay)
+        limit_req zone=req_limit_per_ip burst=40 nodelay;
+
+        add_header Alt-Svc 'h3=":443"; ma=86400' always;
+        add_header QUIC-Status $http3 always;
+        add_header X-Protocol $server_protocol always;
+        add_header X-SSL-Protocol $ssl_protocol always;
+        add_header X-SSL-Cipher $ssl_cipher always;
+        add_header Access-Control-Expose-Headers "Alt-Svc, QUIC-Status, X-Protocol, X-SSL-Protocol, X-SSL-Cipher" always;
+        
+        # BFCache-compatible revalidation without breaking back/forward cache
+        add_header Cache-Control "no-cache, must-revalidate, max-age=0";
+        add_header Pragma "no-cache";
+        add_header X-Content-Type-Options nosniff;
+        expires 0;
+        
+        try_files $uri $uri/ /index.html;
+    }
+
+    # Static asset caching rules
+    location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
+        add_header Alt-Svc 'h3=":443"; ma=86400' always;
+        add_header QUIC-Status $http3 always;
+        add_header X-Protocol $server_protocol always;
+        add_header X-SSL-Protocol $ssl_protocol always;
+        add_header X-SSL-Cipher $ssl_cipher always;
+        add_header Access-Control-Expose-Headers "Alt-Svc, QUIC-Status, X-Protocol, X-SSL-Protocol, X-SSL-Cipher" always;
+        expires max;
+        add_header Cache-Control "public, immutable";
+        access_log off;
+    }
+}

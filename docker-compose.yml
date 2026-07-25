@@ -1,0 +1,44 @@
+services:
+
+  nginx:
+    # Option 1: Build dynamic ACME module locally (may take up to ~32m on micro instances)
+    build:
+      context: ./nginx
+      dockerfile: Dockerfile
+
+    # Option 2: Use pre-built image from Docker Registry (bypasses build phase on target host)
+    # image: your-username/nginx-edge-acme:latest
+
+    container_name: sisaba.nginx
+    network_mode: "host"
+    # Host network mode shares the host's network stack directly (enables kTLS and high-performance QUIC/UDP offloading)
+    # ports:
+    #   - "80:80"
+    #   - "443:443/tcp"
+    #   - "443:443/udp"
+    environment:
+      - DOMAIN=${DOMAIN}
+      - DOMAIN_API=${DOMAIN_API}
+      - LETSENCRYPT_EMAIL=${LETSENCRYPT_EMAIL}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/frontHealth || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    volumes:
+      - ./files:/usr/share/nginx/html
+      - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - acme_state:/var/cache/nginx/acme-letsencrypt
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    mem_limit: 128m
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+    restart: unless-stopped
+
+
+volumes:
+  acme_state:

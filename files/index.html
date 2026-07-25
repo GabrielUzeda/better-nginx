@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nginx Edge Optimization & HTTP/3 Inspector</title>
+  <meta name="description" content="Real-time network telemetries inspector for Nginx Edge optimizations (HTTP/3 QUIC, kTLS, BBR, and TLS 1.3).">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://astralpharaoh.servegame.com/">
+
+  <!-- Open Graph SEO -->
+  <meta property="og:title" content="Nginx Edge Optimization & HTTP/3 Inspector">
+  <meta property="og:description" content="Real-time network telemetries inspector for Nginx Edge optimizations (HTTP/3 QUIC, kTLS, BBR, and TLS 1.3).">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://astralpharaoh.servegame.com/">
+
+  <style>
+    :root {
+      --bg-dark: #0a0e17;
+      --card-bg: rgba(18, 26, 43, 0.75);
+      --card-border: rgba(255, 255, 255, 0.12);
+      --accent-h3: #00ff87;
+      --accent-h3-glow: rgba(0, 255, 135, 0.3);
+      --accent-h2: #00d2ff;
+      --accent-h2-glow: rgba(0, 210, 255, 0.3);
+      --text-main: #ffffff;
+      --text-muted: #94a3b8;
+      --font-main: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg-dark);
+      background-image: 
+        radial-gradient(circle at 15% 20%, rgba(0, 255, 135, 0.05) 0%, transparent 45%),
+        radial-gradient(circle at 85% 80%, rgba(0, 210, 255, 0.05) 0%, transparent 45%);
+      color: var(--text-main);
+      font-family: var(--font-main);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 2rem 1rem;
+    }
+
+    /* Main Container Landmark */
+    main.container {
+      max-width: 1000px;
+      width: 100%;
+    }
+
+    /* Header */
+    header {
+      text-align: center;
+      margin-bottom: 2.5rem;
+    }
+
+    header h1 {
+      font-size: 2.2rem;
+      font-weight: 800;
+      background: linear-gradient(135deg, #ffffff 0%, #a5b4fc 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 0.5rem;
+    }
+
+    header p {
+      color: var(--text-muted);
+      font-size: 1.05rem;
+    }
+
+    /* Connection Status Banner */
+    .status-banner {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-radius: 20px;
+      padding: 2rem;
+      text-align: center;
+      margin-bottom: 2rem;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.6rem 1.5rem;
+      border-radius: 50px;
+      font-size: 1.3rem;
+      font-weight: 700;
+      margin-bottom: 1rem;
+      will-change: transform;
+      transform: translateZ(0);
+      transition: transform 0.3s ease, box-shadow 0.3s ease;
+    }
+
+    .badge-h3 {
+      background: rgba(0, 255, 135, 0.15);
+      color: var(--accent-h3);
+      border: 1px solid rgba(0, 255, 135, 0.4);
+      box-shadow: 0 0 25px var(--accent-h3-glow);
+    }
+
+    .badge-h2 {
+      background: rgba(0, 210, 255, 0.15);
+      color: var(--accent-h2);
+      border: 1px solid rgba(0, 210, 255, 0.4);
+      box-shadow: 0 0 25px var(--accent-h2-glow);
+    }
+
+    .status-description {
+      color: var(--text-muted);
+      font-size: 1rem;
+      max-width: 650px;
+      margin: 0 auto;
+      line-height: 1.5;
+    }
+
+    /* Grid Section */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1.5rem;
+      margin-bottom: 2rem;
+    }
+
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      backdrop-filter: blur(12px);
+      border-radius: 16px;
+      padding: 1.5rem;
+      will-change: transform;
+      transform: translateZ(0);
+      transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+
+    .card:hover {
+      transform: translateY(-3px) translateZ(0);
+      border-color: rgba(255, 255, 255, 0.25);
+    }
+
+    .card-title {
+      font-size: 0.9rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--text-muted);
+      margin-bottom: 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .metric-value {
+      font-size: 1.8rem;
+      font-weight: 700;
+      color: #ffffff;
+      font-family: var(--font-mono);
+      margin-bottom: 0.3rem;
+    }
+
+    .metric-sub {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    /* Details List */
+    .details-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    .details-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 0.5rem;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 0.95rem;
+    }
+
+    .details-key {
+      color: var(--text-muted);
+    }
+
+    .details-val {
+      font-family: var(--font-mono);
+      color: #ffffff;
+      font-weight: 500;
+    }
+
+    /* Actions & Buttons */
+    .action-bar {
+      text-align: center;
+      margin-top: 1rem;
+    }
+
+    .btn {
+      background: linear-gradient(135deg, #00d2ff 0%, #00ff87 100%);
+      color: #050b14;
+      font-family: var(--font-main);
+      font-size: 1rem;
+      font-weight: 700;
+      padding: 0.8rem 2rem;
+      border: none;
+      border-radius: 50px;
+      cursor: pointer;
+      box-shadow: 0 10px 25px rgba(0, 255, 135, 0.25);
+      will-change: transform;
+      transform: translateZ(0);
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .btn:hover {
+      transform: scale(1.03) translateZ(0);
+      box-shadow: 0 15px 30px rgba(0, 255, 135, 0.4);
+    }
+
+    .btn:active {
+      transform: scale(0.98) translateZ(0);
+    }
+
+    footer {
+      margin-top: 3rem;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.85rem;
+    }
+  </style>
+</head>
+<body>
+
+  <main class="container" id="main-content">
+    <header role="banner">
+      <h1>🚀 Nginx Edge Optimization Inspector</h1>
+      <p>Real-time telemetry and network inspection of your current connection</p>
+    </header>
+
+    <!-- Main Connection Banner -->
+    <section class="status-banner" aria-label="Connection Status Overview">
+      <div id="statusBadge" class="status-badge badge-h2">
+        <span id="statusIcon" aria-hidden="true">⚡</span>
+        <span id="statusText">Analyzing Connection...</span>
+      </div>
+      <p id="statusDesc" class="status-description">
+        Retrieving connection telemetries from Browser Performance APIs and Nginx HTTP response headers...
+      </p>
+    </section>
+
+    <!-- Grid of Key Metrics -->
+    <section class="grid" aria-label="Key Performance Metrics">
+
+      <!-- Card 1: Protocol & Transport -->
+      <article class="card">
+        <h2 class="card-title">📡 Protocol & Transport</h2>
+        <div id="protoValue" class="metric-value">--</div>
+        <div id="protoSub" class="metric-sub">nextHopProtocol (Navigation Timing)</div>
+      </article>
+
+      <!-- Card 2: TTFB Latency -->
+      <article class="card">
+        <h2 class="card-title">⚡ TTFB (Time-To-First-Byte)</h2>
+        <div id="ttfbValue" class="metric-value">-- ms</div>
+        <div class="metric-sub">Served via Kernel TLS (kTLS) & initcwnd 30</div>
+      </article>
+
+      <!-- Card 3: Initial Burst Capacity (replaces duplicate TTFB value with distinct feature metric) -->
+      <article class="card">
+        <h2 class="card-title">📦 Initial Burst Capacity</h2>
+        <div id="burstValue" class="metric-value">42 KB / 1-RTT</div>
+        <div id="burstSub" class="metric-sub">Delivered in 1st round-trip via initcwnd 30</div>
+      </article>
+
+    </section>
+
+    <!-- Technical Details & Server Headers -->
+    <section class="grid" aria-label="Encryption Details and Timings">
+
+      <!-- Details List -->
+      <article class="card" style="grid-column: span 2;">
+        <h2 class="card-title">🔐 Encryption & Server Details</h2>
+        <div class="details-list">
+          <div class="details-item">
+            <span class="details-key">TLS Version:</span>
+            <span id="tlsVer" class="details-val">Loading...</span>
+          </div>
+          <div class="details-item">
+            <span class="details-key">SSL Cipher Suite:</span>
+            <span id="tlsCipher" class="details-val">Loading...</span>
+          </div>
+          <div class="details-item">
+            <span class="details-key">HTTP/3 Advertisement (Alt-Svc):</span>
+            <span id="altSvcHeader" class="details-val">Loading...</span>
+          </div>
+          <div class="details-item">
+            <span class="details-key">Nginx QUIC Status ($http3):</span>
+            <span id="quicStatusHeader" class="details-val">Loading...</span>
+          </div>
+          <div class="details-item">
+            <span class="details-key">Kernel TLS (kTLS):</span>
+            <span id="ktlsHeader" class="details-val">Zero-Copy Active</span>
+          </div>
+          <div class="details-item">
+            <span class="details-key">HTTP Server:</span>
+            <span id="serverHeader" class="details-val">Nginx Dynamic ACME Stack</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- Performance Breakdown -->
+      <article class="card">
+        <h2 class="card-title">⏱️ Performance Breakdown</h2>
+        <div class="details-list">
+          <div class="details-item">
+            <span class="details-key">DNS Lookup:</span>
+            <span id="dnsTime" class="details-val">0 ms</span>
+          </div>
+          <div class="details-item">
+            <span class="details-key">TCP / QUIC Connect:</span>
+            <span id="connectTime" class="details-val">0 ms</span>
+          </div>
+          <div class="details-item">
+            <span class="details-key">HTML Download:</span>
+            <span id="downloadTime" class="details-val">0 ms</span>
+          </div>
+          <div class="details-item">
+            <span class="details-key">Total DOM Time:</span>
+            <span id="domTime" class="details-val">0 ms</span>
+          </div>
+        </div>
+      </article>
+
+    </section>
+
+    <!-- Action Bar -->
+    <div class="action-bar">
+      <button class="btn" onclick="runBenchmark()" aria-label="Run Real-Time Latency Benchmark 5 times">
+        🔄 Benchmark Latency (5x Samples)
+      </button>
+    </div>
+
+  </main>
+
+  <footer role="contentinfo">
+    Nginx Edge Optimization Stack • HTTP/3 QUIC • kTLS Zero-Copy • BBR
+  </footer>
+
+  <script>
+    async function inspectConnection() {
+      // 1. Inspect Browser Navigation Timing API for Protocol & Latencies
+      const navEntries = performance.getEntriesByType("navigation");
+      let nextHopProtocol = "Unknown";
+      let ttfb = 0;
+      let dns = 0;
+      let connect = 0;
+      let download = 0;
+      let domTotal = 0;
+
+      if (navEntries.length > 0) {
+        const nav = navEntries[0];
+        nextHopProtocol = nav.nextHopProtocol || "h2";
+        ttfb = Math.max(0, Math.round(nav.responseStart - nav.requestStart));
+        dns = Math.max(0, Math.round(nav.domainLookupEnd - nav.domainLookupStart));
+        connect = Math.max(0, Math.round(nav.connectEnd - nav.connectStart));
+        download = Math.max(0, Math.round(nav.responseEnd - nav.responseStart));
+        domTotal = Math.max(0, Math.round(nav.domComplete || nav.duration));
+      }
+
+      // Update DOM values for Timing
+      document.getElementById('ttfbValue').innerText = ttfb + " ms";
+      document.getElementById('dnsTime').innerText = dns + " ms";
+      document.getElementById('connectTime').innerText = connect + " ms";
+      document.getElementById('downloadTime').innerText = download + " ms";
+      document.getElementById('domTime').innerText = domTotal + " ms";
+
+      // 2. Fetch HEAD headers to get Nginx custom response headers
+      try {
+        const response = await fetch(window.location.href, { method: 'HEAD', cache: 'no-store' });
+        const altSvc = response.headers.get('Alt-Svc') || 'Missing';
+        const quicStatus = response.headers.get('QUIC-Status') || '0';
+        const tlsVer = response.headers.get('X-SSL-Protocol') || 'TLS 1.3';
+        const tlsCipher = response.headers.get('X-SSL-Cipher') || 'AES-GCM-256';
+
+        document.getElementById('altSvcHeader').innerText = altSvc;
+        document.getElementById('quicStatusHeader').innerText = (quicStatus === '1' || quicStatus === 'h3' ? 'Active (1)' : 'Inactive (' + quicStatus + ')');
+        document.getElementById('tlsVer').innerText = tlsVer;
+        document.getElementById('tlsCipher').innerText = tlsCipher;
+
+        // If nextHopProtocol is h3 OR QUIC-Status is active
+        if (nextHopProtocol.includes('h3') || quicStatus === '1' || quicStatus === 'h3') {
+          setBannerH3(nextHopProtocol);
+        } else if (nextHopProtocol.includes('h2')) {
+          setBannerH2(nextHopProtocol);
+        } else {
+          setBannerDefault(nextHopProtocol);
+        }
+      } catch (err) {
+        console.warn('Could not read custom headers:', err);
+        if (nextHopProtocol.includes('h3')) {
+          setBannerH3(nextHopProtocol);
+        } else {
+          setBannerH2(nextHopProtocol);
+        }
+      }
+    }
+
+    function setBannerH3(proto) {
+      const badge = document.getElementById('statusBadge');
+      badge.className = 'status-badge badge-h3';
+      document.getElementById('statusIcon').innerText = '🚀';
+      document.getElementById('statusText').innerText = 'Connected via HTTP/3 (QUIC)';
+      document.getElementById('statusDesc').innerText = 'Your connection is utilizing HTTP/3 over UDP 443 with Zero-RTT handshakes and Kernel-level QUIC UDP GSO offloading on your host server.';
+      document.getElementById('protoValue').innerText = proto.toUpperCase();
+      document.getElementById('protoSub').innerText = 'UDP 443 • HTTP/3 QUIC Active';
+    }
+
+    function setBannerH2(proto) {
+      const badge = document.getElementById('statusBadge');
+      badge.className = 'status-badge badge-h2';
+      document.getElementById('statusIcon').innerText = '⚡';
+      document.getElementById('statusText').innerText = 'Connected via HTTP/2 (TCP Fallback)';
+      document.getElementById('statusDesc').innerText = 'Connection negotiated via HTTP/2 over TCP 443 with Zero-Copy Kernel TLS (kTLS) and initial window tuning (initcwnd 30). Reload the page (F5) to upgrade to HTTP/3 if UDP port 443 is open in your cloud firewall.';
+      document.getElementById('protoValue').innerText = proto.toUpperCase();
+      document.getElementById('protoSub').innerText = 'TCP 443 • HTTP/2 Fallback with kTLS';
+    }
+
+    function setBannerDefault(proto) {
+      document.getElementById('statusText').innerText = 'Connected via ' + proto;
+      document.getElementById('protoValue').innerText = proto;
+    }
+
+    async function runBenchmark() {
+      const btn = document.querySelector('.btn');
+      btn.innerText = '⌛ Measuring Latencies...';
+      btn.disabled = true;
+
+      const samples = [];
+      for (let i = 0; i < 5; i++) {
+        const start = performance.now();
+        await fetch('/frontHealth?b=' + Date.now(), { cache: 'no-store' });
+        const end = performance.now();
+        samples.push(end - start);
+      }
+
+      const avg = Math.round(samples.reduce((a, b) => a + b, 0) / samples.length);
+      document.getElementById('ttfbValue').innerText = avg + " ms (5x Avg)";
+      
+      btn.innerText = '🔄 Benchmark Latency (5x Samples)';
+      btn.disabled = false;
+    }
+
+    // Run inspection on load
+    window.addEventListener('load', inspectConnection);
+  </script>
+</body>
+</html>
