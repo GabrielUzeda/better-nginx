@@ -43,17 +43,24 @@ Uma infraestrutura de alta performance para Nginx em Docker contendo **HTTP/3 (Q
 - **Reciclagem de Sockets e Timeouts Agressivos**:
   - `reset_timedout_connection on;`: Envia pacotes TCP RST para liberar memória RAM de sockets expirados instantaneamente.
   - `keepalive_requests 10000;` & `keepalive_timeout 30s;`: Maximiza reutilização de conexões sem acumular conexões zumbis.
-  - `client_body_timeout 10s;` & `send_timeout 5s;`: Libera workers travados por clientes lentos.
+  - `client_body_timeout 10s;`, `client_header_timeout 10s;` & `send_timeout 5s;`: Libera workers travados por clientes lentos.
 - **Proteção contra Sobrecarga e Mitigação DDoS**:
   - `limit_conn_zone` / `limit_conn conn_limit_per_ip 50;`: Limita conexões simultâneas por IP.
   - `limit_req_zone` / `limit_req zone=req_limit_per_ip burst=40 nodelay;`: Protege rotas da aplicação com taxa de 20r/s + buffer de burst.
 - **Ocultação de Fingerprint / Segurança**: `server_tokens off;` oculta a versão do Nginx nos cabeçalhos e páginas de erro.
 - **Fallback Transparente HTTP/2 & HTTP/1.1**: Clientes que não suportam QUIC negociam automaticamente HTTP/2 via TCP TLS 1.3/1.2.
 - **Anúncio de Protocolo Alt-Svc**: Injeção automática do cabeçalho `Alt-Svc: h3=":443"; ma=86400` para notificar navegadores sobre a disponibilidade do HTTP/3.
-- **Auto-Encriptação ACME (Let's Encrypt)**: Módulo dinâmico `ngx_http_acme_module` compilado em multi-stage build no Docker, emitindo e renovando certificados TLS de forma 100% autônoma sem necessidade de certbot ou cronjobs externos.
-- **Compressão Gzip Dynamic/Static**: Compressão otimizada com `gzip_min_length 1024;` para evitar sobrecarga de CPU em arquivos menores que 1KB.
-- **Open File Cache (`open_file_cache`)**: Cacheia descritores de arquivo, datas de modificação e tamanhos em memória para evitar chamadas de sistema `stat()` no disco.
+- **Auto-Encriptação ACME (Let's Encrypt)**: Módulo dinâmico `ngx_http_acme_module` compilado em multi-stage build no Docker, emitindo e renovando certificados TLS de forma 100% autônoma sem necessidade de certbot ou cronjobs externos. Estado ACME persistido via volume nomeado Docker (`acme_state`).
+- **Compressão Gzip Dynamic/Static**: Compressão otimizada com `gzip_min_length 1024;` para evitar sobrecarga de CPU em arquivos menores que 1KB. Cobre 33 tipos MIME incluindo JS, CSS, JSON, SVG, fontes e mais.
+- **Open File Cache (`open_file_cache`)**: Cacheia até 10.000 descritores de arquivo, datas de modificação e tamanhos em memória com 30s de inatividade e validação a cada 60s, eliminando chamadas `stat()` ao disco.
 - **Otimização de TTFB (Time-To-First-Byte)**: `ssl_buffer_size 4k;` para enviar frames TLS menores e acelerar a renderização inicial no navegador.
+- **Apenas TLS 1.2 + TLS 1.3**: Restringe protocolos a TLSv1.2 (fallback HTTP/2) e TLSv1.3 (HTTP/3 QUIC), desabilitando versões inseguras antigas.
+- **Cache SSL Session & Timeouts**: Cache compartilhado de sessão SSL (10MB) com timeout de 1 dia e session tickets desabilitados para forward secrecy.
+- **Cabeçalhos de Diagnóstico**: Injeta `Alt-Svc` (anúncio HTTP/3), `QUIC-Status`, `X-Protocol`, `X-SSL-Protocol` e `X-SSL-Cipher` em toda resposta. Expostos via CORS `Access-Control-Expose-Headers`.
+- **Endpoint de Health Check**: Rota `/frontHealth` retorna `200 OK` com sobrecarga mínima — usada pelo healthcheck do Docker e monitoramento externo.
+- **SPA Fallback**: `try_files $uri $uri/ /index.html` permite roteamento de single-page applications sem configuração adicional.
+- **Cache Imutável de Ativos Estáticos**: JS, CSS, imagens e fontes servidos com `Cache-Control: public, immutable; expires max` e `access_log off`.
+- **Painel HTTP/3 Inspector Integrado**: A página `index.html` oferece um painel em tempo real exibindo protocolo, TTFB, versão TLS, cifra, Alt-Svc e desempenho via Navigation Timing API, com botão de benchmark TTFB (5 amostras).
 
 ---
 
@@ -88,6 +95,13 @@ Inicie a pilha de containers em segundo plano:
 ```bash
 docker compose up -d --build
 ```
+
+**Detalhes do container:**
+- **Healthcheck**: Docker verifica `/frontHealth` a cada 10s (3s timeout, 5 tentativas, 10s start period) e reinicia automaticamente em caso de falha.
+- **Limites de recursos**: 128MB de memória, 100.000 ulimits de descritores de arquivo (soft/hard).
+- **Estado ACME**: Persistido entre reinicializações via volume nomeado Docker `acme_state`.
+- **Resolução DNS**: Configurada no Nginx via `resolver 1.1.1.1 8.8.8.8 127.0.0.11` com timeout de 5s.
+- **Extra hosts**: `host.docker.internal:host-gateway` para acesso à rede do host.
 
 ---
 
