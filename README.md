@@ -215,6 +215,66 @@ To save time and computational resources on smaller production servers, build th
 
 ---
 
+## 🔄 Exposing a Backend App Through This Nginx (Reverse Proxy — repoaulas "Opção B")
+
+This stack can act as the **host proxy** for external applications. A common case is the
+[`repoaulas`](repoaulas/) platform deployed with its **Opção B** (no Nginx inside the app
+container): the Nginx here terminates TLS/QUIC on `:443` and reverse-proxies to the app
+backend on a loopback port.
+
+### Architecture
+
+- `DOMAIN` (`uzedasolucoes.com.br`): serves the static dashboard from `./files` (HTTP/3 + ACME).
+- `aulas.${DOMAIN}` (`aulas.uzedasolucoes.com.br`): the `server_name aulas.${DOMAIN}` block in
+  [`nginx.conf.template`](nginx.conf.template) reverse-proxies **all** requests to
+  `http://127.0.0.1:8080` (the app's `bun-server`).
+
+> Both domains receive their **own** Let's Encrypt certificate automatically — the ACME module
+> issues one per `server_name`. The HTTP server block on port 80 includes `aulas.${DOMAIN}`
+> so the HTTP-01 challenge and the HTTP→HTTPS redirect work for the subdomain too. The second
+> server block declares `listen 443 quic;` (without `reuseport`) so it shares the QUIC UDP
+> socket with the main domain and routes by SNI.
+
+### Deploying repoaulas (Opção B)
+
+1. **Configure `repoaulas/.env` for Opção B** (backend binds only to host loopback):
+   ```env
+   SERVER_NAME=aulas.uzedasolucoes.com.br
+   PORT=8080
+   BIND_ADDRESS=127.0.0.1
+   CORS_ORIGIN=https://aulas.uzedasolucoes.com.br
+   ```
+
+2. **Build the frontend and start only the bun-server** (no profile → no container Nginx):
+   ```bash
+   cd repoaulas/frontend && npm run build        # gera ./frontend/dist (montado no container)
+   cd repoaulas && docker compose -f docker-compose.prod.yml up -d
+   ```
+
+3. **The `aulas.${DOMAIN}` proxy block forwards:**
+   - `/api/` → `http://127.0.0.1:8080/` (prefix stripped — the Bun routes are registered without `/api`);
+   - everything else (`/`, `/materias/`, `/disciplinas/`, `/cursos`) → `http://127.0.0.1:8080`.
+   > `/materias`, `/disciplinas` and `/cursos` **MUST always be proxied**, never served from disk:
+   > the Bun backend enforces the course password and emits the CSP for the Marp-generated HTML.
+
+4. **Restart the Nginx container** to re-render the template and issue the subdomain certificate:
+   ```bash
+   docker compose restart nginx        # re-executa o entrypoint (envsubst) e re-gera conf.d
+   # ou, para reconstruir do zero:
+   docker compose up -d --force-recreate nginx
+   ```
+
+5. **Validate:**
+   ```bash
+   curl -I https://aulas.uzedasolucoes.com.br          # 200, Alt-Svc h3
+   curl https://aulas.uzedasolucoes.com.br/api/cursos  # JSON da API (proxy)
+   ```
+
+> **Note:** the proxy target (`127.0.0.1:8080`) is currently hardcoded in `nginx.conf.template`.
+> Keep the backend published on the same loopback port, or edit the two `proxy_pass` lines.
+
+---
+
 ## 🔍 How to Test HTTP/3 and Fallback
 
 ### 1. Test using cURL (with HTTP/3 support):
