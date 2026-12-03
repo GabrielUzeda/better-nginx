@@ -80,8 +80,17 @@ NGINX_OUTPUT_FILE="$SCRIPT_DIR/nginx/conf.d/default.conf"
 # Domain & SSL Settings
 DOMAIN="exemplo.com.br"
 LETSENCRYPT_EMAIL="admin@exemplo.com.br"
-HTTP3_ENABLED="on"
-KTLS_ENABLED="on"
+# Feature badges are detected from the running system, never hardcoded
+HTTP3_ENABLED="off"; ss -ulnp 2>/dev/null | grep -q ':443' && HTTP3_ENABLED="on"
+KTLS_ENABLED="off"; grep -q '^tls ' /proc/modules 2>/dev/null && KTLS_ENABLED="on"
+IFACE="$(ip route show default 2>/dev/null | awk '{print $5; exit}')"
+if command -v ethtool >/dev/null 2>&1 && [ -n "$IFACE" ] && ethtool -k "$IFACE" 2>/dev/null | grep -q 'tx-udp-segmentation: on'; then
+    UDP_GSO_STATE="hardware (${IFACE})"
+elif [ -n "$IFACE" ]; then
+    UDP_GSO_STATE="software/kernel (${IFACE} sem offload)"
+else
+    UDP_GSO_STATE="indisponivel"
+fi
 SUBDOMAINS="api app auth"
 
 # Reverse Proxy Config
@@ -420,6 +429,7 @@ render_tab_domains() {
     echo -e "${C_MAGENTA}${BOX_V}${C_RESET}  🔒 ${C_BOLD}Segurança TLS:${C_RESET}              ${C_GREEN}TLS 1.2 + TLS 1.3${C_RESET} (Forward Secrecy)"
     echo -e "${C_MAGENTA}${BOX_V}${C_RESET}  🚀 ${C_BOLD}HTTP/3 (QUIC / UDP 443):${C_RESET}    ${C_GREEN}${HTTP3_ENABLED}${C_RESET}"
     echo -e "${C_MAGENTA}${BOX_V}${C_RESET}  ⚡ ${C_BOLD}Kernel TLS (kTLS):${C_RESET}          ${C_GREEN}${KTLS_ENABLED}${C_RESET}"
+    echo -e "${C_MAGENTA}${BOX_V}${C_RESET}  🧵 ${C_BOLD}UDP GSO (quic_gso):${C_RESET}        ${C_CYAN}${UDP_GSO_STATE}${C_RESET}"
     echo -e "${C_MAGENTA}${BOX_V}${C_RESET}  🔀 ${C_BOLD}Subdomínios Habilitados:${C_RESET}    ${C_CYAN}${SUBDOMAINS}${C_RESET}"
     echo -e "${C_MAGENTA}${BOX_BL}$(printf '─%.0s' {1..72})${BOX_BR}${C_RESET}"
 }

@@ -35,7 +35,7 @@ Uma infraestrutura de alta performance para Nginx em Docker contendo **HTTP/3 (Q
   - Persistência 100% garantida via serviço Systemd dedicado (`network-optimization.service`), `/etc/modules` e `/etc/sysctl.conf`.
 
 ### 🌐 2. Camada de Aplicação e Tuning de Concorrência (Nginx)
-- **HTTP/3 (QUIC via UDP)**: Suporte nativo à terceira geração do protocolo HTTP via porta `443/udp` com `reuseport`, `quic_gso` (hardware offloading de pacotes UDP no Kernel) e `quic_retry` (proteção anti-amplificação UDP).
+- **HTTP/3 (QUIC via UDP)**: Suporte nativo à terceira geração do protocolo HTTP via porta `443/udp` com `reuseport`, `quic_gso` (segmentação UDP em lote: menos `sendmsg`; o kernel segmenta em software, a menos que a NIC exponha `tx-udp-segmentation`) e `quic_retry` (proteção anti-amplificação UDP).
 - **Otimização de Workers e Concorrência Epoll**: Configuração de `worker_processes auto;`, `worker_rlimit_nofile 100000;`, `worker_connections 10000;`, `multi_accept off;` e `ulimits: nofile: 100000` no Docker para maximizar vazão de CPU e evitar esgotamento de descritores de arquivo.
 - **Aviso sobre Trade-offs do `multi_accept`**:
   - O `multi_accept` é mantido **`off` por padrão** para minimizar a latência TTFB (reduzindo o tempo de resposta de ~15ms para ~0.6-2ms).
