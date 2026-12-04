@@ -2,3 +2,8 @@
 .env~
 *~
 better-nginx/
+
+# gerados por scripts/precompress.sh (gzip_static) e backups de deploy
+files/**/*.gz
+files/*.bak-*
+files/**/*.bak-*

@@ -1,0 +1,10 @@
+[Unit]
+Description=Gera .gz lado a lado para o gzip_static do nginx
+After=local-fs.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ubuntu/better-nginx
+ExecStart=/home/ubuntu/better-nginx/scripts/precompress.sh files
+Nice=10
+IOSchedulingClass=idle
