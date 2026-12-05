@@ -31,6 +31,8 @@ services:
       # Sites com conteúdo fora do repo (não versionar deploy): montados dentro da
       # árvore servida para que o caminho antigo (${DOMAIN}/nowa/, ${DOMAIN}/astraldev/)
       # continue valendo junto com os subdomínios próprios.
+      # ATENÇÃO: files/nowa e files/astraldev são SÓ o ponto de montagem desses dois
+      # binds. Apagar a pasta com o container rodando derruba a URL (500) até recriar.
       - /home/ubuntu/sites/nowa:/usr/share/nginx/html/nowa:ro
       - /home/ubuntu/sites/astral:/usr/share/nginx/html/astraldev:ro
       - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
