@@ -5,6 +5,6 @@ After=local-fs.target
 [Service]
 Type=oneshot
 WorkingDirectory=/home/ubuntu/better-nginx
-ExecStart=/home/ubuntu/better-nginx/scripts/precompress.sh files
+ExecStart=/home/ubuntu/better-nginx/scripts/precompress.sh files /home/ubuntu/sites
 Nice=10
 IOSchedulingClass=idle

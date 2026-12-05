@@ -28,6 +28,11 @@ services:
       start_period: 10s
     volumes:
       - ./files:/usr/share/nginx/html
+      # Sites com conteúdo fora do repo (não versionar deploy): montados dentro da
+      # árvore servida para que o caminho antigo (${DOMAIN}/nowa/, ${DOMAIN}/astraldev/)
+      # continue valendo junto com os subdomínios próprios.
+      - /home/ubuntu/sites/nowa:/usr/share/nginx/html/nowa:ro
+      - /home/ubuntu/sites/astral:/usr/share/nginx/html/astraldev:ro
       - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
       - acme_state:/var/cache/nginx/acme-letsencrypt
     extra_hosts:
