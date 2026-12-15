@@ -104,7 +104,7 @@ acme_shared_zone zone=ngx_acme_shared:1M;
 
 server {
     listen 80;
-    server_name ${DOMAIN} aulas.${DOMAIN} allert.${DOMAIN} radar.${DOMAIN} nowa.${DOMAIN} localhost;
+    server_name ${DOMAIN} aulas.${DOMAIN} allert.${DOMAIN} radar.${DOMAIN} nowa.${DOMAIN} astral.${DOMAIN} localhost;
 
     limit_conn conn_limit_per_ip 50;
 
@@ -251,34 +251,14 @@ server {
         access_log off;
     }
 
-    # --------------------------------------------------------
-    # ASTRAL PHARAOH (producao) - /astral/ (cliente em files/astral/) e
-    # /astral/api/ (API autoritativa astral-api em 127.0.0.1:8788).
-    # Cliente e API andam juntos: a API precisa estar no ar para alguem entrar.
-    # --------------------------------------------------------
-    location ^~ /astral/api/ {
-        limit_req zone=astral_api burst=40 nodelay;
-        proxy_pass http://127.0.0.1:8788/astral/api/;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        # sobrepoe o X-Forwarded-For: o app conta exatamente 1 hop confiavel (TRUSTED_PROXY_HOPS)
-        proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        # 384 KB = teto de transporte do app; o jogo usa ate isso para import de save e prova de duelo
-        client_max_body_size 400k;
-        proxy_read_timeout 15s;
+    # Astral Pharaoh mora no subdominio proprio (bloco no fim deste arquivo).
+    # A URL antiga /astral/ redireciona para la: o cookie de sessao tem Path=/api
+    # e nao serviria ao prefixo /astral/api/ na raiz.
+    location = /astral {
+        return 301 https://astral.${DOMAIN}/;
     }
-
-    # Sem ^~: assets com hash continuam caindo na location regex de cache immutable.
     location /astral/ {
-        try_files $uri $uri/ /astral/index.html;
-        # CSP em Report-Only (plano em docs/rules/csp-index-html.md): uma semana sem violacoes
-        # novas antes de virar Content-Security-Policy. Sem report-uri: o app nao tem endpoint.
-        add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
-        add_header X-Frame-Options DENY always;
-        add_header Cache-Control "no-cache, must-revalidate, max-age=0";
-        add_header X-Content-Type-Options nosniff;
+        return 301 https://astral.${DOMAIN}/;
     }
 }
 
@@ -536,6 +516,90 @@ server {
     location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot|webp|avif|wav|mp3|ogg|flac)$ {
         add_header Alt-Svc 'h3=":443"; ma=86400' always;
         add_header X-Protocol $server_protocol always;
+        expires max;
+        add_header Cache-Control "public, immutable";
+        access_log off;
+    }
+}
+
+# --------------------------------------------------------
+# ASTRAL PHARAOH (producao) — astral.${DOMAIN}
+# Cliente estatico em files/astral (bind ./files -> /usr/share/nginx/html) e API
+# autoritativa astral-api (systemd --user) em 127.0.0.1:8788 com /astral/api/.
+# Cookie de sessao tem Path=/api (COOKIE_PATH no env do servico).
+# --------------------------------------------------------
+server {
+    server_name astral.${DOMAIN};
+
+    limit_conn conn_limit_per_ip 50;
+
+    tcp_nopush on;
+    tcp_nodelay on;
+    ssl_conf_command Options KTLS;
+
+    listen 443 ssl;
+    http2 on;
+
+    listen 443 quic;
+    http3 on;
+    quic_gso on;
+    quic_retry on;
+
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+    ssl_buffer_size 4k;
+
+    acme_certificate letsencrypt;
+    ssl_certificate       $acme_certificate;
+    ssl_certificate_key   $acme_certificate_key;
+    ssl_certificate_cache max=2;
+
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    add_header Alt-Svc 'h3=":443"; ma=86400' always;
+    add_header QUIC-Status $http3 always;
+    add_header X-Protocol $server_protocol always;
+    add_header X-SSL-Protocol $ssl_protocol always;
+    add_header X-SSL-Cipher $ssl_cipher always;
+    add_header Access-Control-Expose-Headers "Alt-Svc, QUIC-Status, X-Protocol, X-SSL-Protocol, X-SSL-Cipher" always;
+
+    root /usr/share/nginx/html/astral;
+    index index.html;
+
+    location ^~ /api/ {
+        limit_req zone=astral_api burst=40 nodelay;
+        proxy_pass http://127.0.0.1:8788/astral/api/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        # sobrepoe o X-Forwarded-For: o app conta exatamente 1 hop confiavel (TRUSTED_PROXY_HOPS)
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # 384 KB = teto de transporte do app; o jogo usa ate isso para import de save e prova de duelo
+        client_max_body_size 400k;
+        proxy_read_timeout 15s;
+    }
+
+    location / {
+        limit_req zone=req_limit_per_ip burst=40 nodelay;
+        try_files $uri $uri/ /index.html;
+        # CSP em Report-Only (plano em docs/rules/csp-index-html.md): uma semana sem violacoes
+        # novas antes de virar Content-Security-Policy. Sem report-uri: o app nao tem endpoint.
+        add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+        add_header X-Frame-Options DENY always;
+        add_header Cache-Control "no-cache, must-revalidate, max-age=0";
+        add_header X-Content-Type-Options nosniff;
+    }
+
+    # Audio sem hash: cache curto (mesma regra do servidor principal).
+    location ~* \.(wav|mp3|ogg|flac)$ {
+        expires 1h;
+        add_header Cache-Control "public, max-age=3600";
+        access_log off;
+    }
+
+    location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot|webp|avif)$ {
         expires max;
         add_header Cache-Control "public, immutable";
         access_log off;
